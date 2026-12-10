@@ -64,7 +64,53 @@ const POS_WORD = { F: "forward", D: "defenseman", G: "goalie" };
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  raw(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  set(k, v) {
+    this.raw(k, v);
+    if (k === "wu-templates") this.raw("wu-templates-ts", Date.now());
+    if (k === "wu-tracking" || k === "wu-templates") sync.push();
+  },
+};
+
+// ---------- sync across devices ----------
+// Served from the homelab, the board has a small API at api/state that keeps statuses, notes and
+// templates in one place, so phone and laptop show the same board. Anywhere else (GitHub Pages, a
+// local file) that request fails and everything simply stays in this browser like before.
+const sync = {
+  on: false, timer: null,
+  merge(remote) {
+    let changed = false;
+    for (const [id, r] of Object.entries(remote.tracking || {})) {
+      const l = tracking[id];
+      if (!l || (r.ts || 0) > (l.ts || 0)) { tracking[id] = r; changed = true; }
+    }
+    if (changed) store.raw("wu-tracking", tracking);
+    if (remote.templates && (remote.templates_ts || 0) > store.get("wu-templates-ts", 0)) {
+      templates = { ...DEFAULT_TEMPLATES, ...remote.templates };
+      store.raw("wu-templates", templates); store.raw("wu-templates-ts", remote.templates_ts);
+      if (typeof loadTemplateForm === "function") loadTemplateForm();
+      changed = true;
+    }
+    return changed;
+  },
+  async pull() {
+    try {
+      const r = await fetch(`api/state?ts=${Date.now()}`, { cache: "no-store" });
+      if (!r.ok) return false;
+      const fresh = this.merge(await r.json());
+      this.on = true;
+      if (fresh && DATA.players.length) { renderBoard(); renderPipeline(); }
+      return true;
+    } catch { return false; }
+  },
+  push() {
+    if (!this.on) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      fetch("api/state", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tracking, templates, templates_ts: store.get("wu-templates-ts", 0) }) }).catch(() => {});
+    }, 600);
+  },
 };
 
 let DATA = { players: [], sources: [], program: {} };
@@ -98,7 +144,7 @@ function followUpDue(p) {
   return t.status === "contacted" && t.dm_date && daysSince(t.dm_date) >= FOLLOW_UP_DAYS;
 }
 function setTrack(id, patch) {
-  tracking[id] = { ...track(id), ...patch, updated: localToday() };
+  tracking[id] = { ...track(id), ...patch, updated: localToday(), ts: Date.now() };
   store.set("wu-tracking", tracking);
 }
 
@@ -463,6 +509,12 @@ async function init() {
   setupSettings();
   renderBoard();
   renderSources();
+  // pick up changes made on other devices, then share anything only this browser had
+  if (await sync.pull()) {
+    sync.push();
+    setInterval(() => sync.pull(), 60_000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync.pull(); });
+  }
 }
 
 init();
