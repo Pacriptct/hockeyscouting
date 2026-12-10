@@ -4,9 +4,9 @@
   --text: #18181b;
   --muted: #6b6b70;
   --line: #e6e6e2;
-  --accent: #b31b1b;      /* Wittenberg red */
-  --accent-2: #8f1414;
-  --accent-soft: #fbeaea;
+  --accent: #ba0c2f;      /* Wittenberg red, PMS 200 (athletics brand guide) */
+  --accent-2: #8c0923;
+  --accent-soft: #fbe7eb;
   --good: #1f7a3a;
   --good-soft: #e3f3e8;
   --warn: #a35f00;
@@ -22,9 +22,9 @@
     --text: #ededee;
     --muted: #9b9ba1;
     --line: #2a2a2e;
-    --accent: #e5534f;
-    --accent-2: #ff6b66;
-    --accent-soft: #3a1c1c;
+    --accent: #e5485f;
+    --accent-2: #ff6a7d;
+    --accent-soft: #3a1820;
     --good: #5cc27a;
     --good-soft: #17301f;
     --warn: #e7a945;
@@ -58,9 +58,10 @@ h3 { margin: 0 0 8px; font-size: 15px; }
 }
 .brand { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; }
 .logo {
-  width: 38px; height: 38px; border-radius: 10px; background: var(--accent); color: #fff;
-  display: grid; place-items: center; font-weight: 800; font-size: 20px; flex: none;
+  width: 42px; height: 42px; border-radius: 10px; background: #ba0c2f; /* official red in both themes */
+  display: grid; place-items: center; flex: none;
 }
+.logo img { width: 30px; height: 30px; object-fit: contain; display: block; }
 .top h1 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
 .top h1 span { color: var(--muted); font-weight: 500; }
 .top p { margin: 0; font-size: 12px; }
