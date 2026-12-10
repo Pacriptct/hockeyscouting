@@ -189,6 +189,7 @@ const QUICK = [
   ["new", "New today"],
   ["fit-no-ig", "Good fit, no IG yet"],
   ["suggested", "IG suggested"],
+  ["auto-ig", "Auto IG to check"],
   ["has-ig", "Has IG"],
   ["follow", "Follow-ups due"],
   ["talking", "Talking"],
@@ -200,6 +201,7 @@ function quickTest(k, p) {
     case "fit-no-ig": return s === "verified" && !igHandle(p);
     case "has-ig": return !!igHandle(p);
     case "suggested": return !!igSuggest(p);
+    case "auto-ig": return !!(track(p.id).ig_auto && igHandle(p));
     case "follow": return followUpDue(p);
     case "talking": return s === "talking" || s === "visit";
     default: return true;
@@ -287,6 +289,7 @@ function renderChips(base) {
 
 function igCell(p) {
   const h = igHandle(p);
+  if (h && track(p.id).ig_auto) return `<a class="ig have auto" href="${esc(igUrl(h))}" target="_blank" rel="noopener" data-stop title="Saved automatically from a strong match. Open his card to confirm">@${esc(h)}</a>`;
   if (h) return `<a class="ig have" href="${esc(igUrl(h))}" target="_blank" rel="noopener" data-stop>@${esc(h)}</a>`;
   const s = igSuggest(p);
   if (s) return `<span class="ig maybe" data-find="${p.id}" title="Suggested match, ${s.conf}% sure. Tap to check it">@${esc(s.h)}?</span>`;
@@ -460,6 +463,11 @@ function openDetail(id, list) {
           <div class="at"><input id="d-ig" value="${esc(h0)}" placeholder="handle, or paste his profile link" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></div>
           <a id="d-ig-open" class="button ghost small" target="_blank" rel="noopener" href="${h0 ? esc(igUrl(h0)) : "#"}"${h0 ? "" : " hidden"}>View profile</a>
         </div>
+        <div class="auto-note" id="d-auto"${t.ig_auto && h0 ? "" : " hidden"}>
+          <span>Saved automatically: a post tagged him by name. Worth a quick look at the profile.</span>
+          <button class="small" id="d-auto-ok">Looks right</button>
+          <button class="ghost small" id="d-auto-no">Wrong person</button>
+        </div>
       </div>
       <div class="step ${t.dm_date ? "done" : ""}" id="s-dm">
         <h4><span class="n"><b>3</b></span> Message him</h4>
@@ -556,6 +564,15 @@ function openDetail(id, list) {
   };
   renderSugg();
 
+  // auto-saved handle: confirm it, or throw it out and never suggest it again
+  $("#d-auto-ok").onclick = () => { setTrack(id, { ig_auto: false }); $("#d-auto").hidden = true; renderBoard(); toast("Confirmed"); };
+  $("#d-auto-no").onclick = () => {
+    const bad = curHandle();
+    setTrack(id, { ig: "", ig_auto: false, ig_no: [...(track(id).ig_no || []), bad] });
+    $("#d-ig").value = ""; $("#d-auto").hidden = true;
+    refreshHandle(); renderSugg(); renderBoard(); toast(`Removed @${bad}`);
+  };
+
   $("#d-status").onclick = (e) => {
     const b = e.target.closest("button[data-s]"); if (!b) return;
     setStatus(b.dataset.s); save(); toast(b.dataset.s ? `Marked ${STATUS_LABEL[b.dataset.s]}` : "Cleared");
@@ -565,6 +582,7 @@ function openDetail(id, list) {
     const raw = $("#d-ig").value.trim(), h = curHandle();
     if (raw && !h) { toast("That doesn't look like an Instagram handle"); return; }
     $("#d-ig").value = h;
+    if (track(id).ig_auto) { setTrack(id, { ig_auto: false }); $("#d-auto").hidden = true; }   // he picked it himself now
     if (h && !status) setStatus("verified");   // finding his IG means he's worth a look
     save(); refreshHandle();
     if (h) toast(`Saved @${h}`);

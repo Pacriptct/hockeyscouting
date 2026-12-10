@@ -170,6 +170,11 @@ th.sorted.asc::after { content: " ↑"; }
 .ig.have { background: var(--good-soft); color: var(--good); }
 .ig.find { background: var(--chip); color: var(--muted); border: 1px dashed var(--line); }
 .ig.find:hover { color: var(--text); border-color: var(--muted); }
+.ig.have.auto::after { content: "auto"; margin-left: 5px; font-size: 10px; font-weight: 700; text-transform: uppercase;
+  padding: 0 4px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); }
+.auto-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 10px;
+  border-radius: 8px; background: var(--warn-soft); font-size: 13px; }
+.auto-note span { flex: 1 1 200px; }
 .ig.maybe { background: var(--warn-soft); color: var(--warn); border: 1px dashed var(--warn); cursor: pointer; }
 
 /* suggested Instagram matches in the player card */
