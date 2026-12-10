@@ -134,8 +134,18 @@ function toast(msg) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
+
+let quick = "";                 // quick filter chip: "", new, needs-ig, has-ig, follow, top
+let navList = [], navIdx = -1;  // the list the open player card steps through with Prev / Next
+
 function track(id) { return tracking[id] || {}; }
-const igHandle = (p) => (track(p.id).ig || p.socials?.instagram || "").trim().replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, "").replace(/\/.*$/, "");
+// "@jdoe", "instagram.com/jdoe/?igsh=…", "jdoe" -> "jdoe"; numbers and junk -> ""
+function cleanHandle(v) {
+  const h = String(v || "").trim().replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, "").replace(/^@+/, "").split(/[/?#\s]/)[0];
+  return /^[A-Za-z0-9._]{2,30}$/.test(h) && /[A-Za-z]/.test(h) ? h : "";
+}
+const igHandle = (p) => cleanHandle(track(p.id).ig) || cleanHandle(p.socials?.instagram);
+const igUrl = (h) => `https://www.instagram.com/${encodeURIComponent(h)}/`;
 // dates are stored as local YYYY-MM-DD so "today" matches the coach's clock
 const localToday = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const daysSince = (d) => d ? Math.round((Date.parse(localToday() + "T00:00:00") - Date.parse(d + "T00:00:00")) / 86400000) : null;
@@ -156,11 +166,33 @@ function statLine(p) {
   return [p.gp != null && `${p.gp} GP`, p.pts != null && `${p.g ?? "-"}-${p.a ?? "-"}-${p.pts}`,
     p.ppg != null && `${p.ppg} PPG`].filter(Boolean).join(" · ");
 }
+const pill = (s) => `<span class="pill ${s >= 80 ? "t1" : s >= 60 ? "t2" : ""}">${Math.round(s)}</span>`;
 
 // ---------------------------------------------------------------- filters
-function fillSelect(sel, values) {
+const QUICK = [
+  ["", "Everyone"],
+  ["top", "Top 100"],
+  ["new", "New today"],
+  ["fit-no-ig", "Good fit, no IG yet"],
+  ["has-ig", "Has IG"],
+  ["follow", "Follow-ups due"],
+  ["talking", "Talking"],
+];
+function quickTest(k, p) {
+  const s = track(p.id).status || "";
+  switch (k) {
+    case "new": return !!p.new;
+    case "fit-no-ig": return s === "verified" && !igHandle(p);
+    case "has-ig": return !!igHandle(p);
+    case "follow": return followUpDue(p);
+    case "talking": return s === "talking" || s === "visit";
+    default: return true;
+  }
+}
+
+function fillSelect(sel, values, label = (v) => v) {
   const el = $(sel);
-  values.forEach((v) => { const o = document.createElement("option"); o.value = v; o.textContent = v; el.appendChild(o); });
+  values.forEach((v) => { const o = document.createElement("option"); o.value = v; o.textContent = label(v); el.appendChild(o); });
 }
 
 function setupFilters() {
@@ -170,62 +202,105 @@ function setupFilters() {
   });
   fillSelect("#f-level", uniq((p) => p.level));
   fillSelect("#f-league", uniq((p) => p.league));
-  fillSelect("#f-year", uniq((p) => p.birth_year).reverse());
-  ["#q", "#f-status", "#f-pos", "#f-level", "#f-league", "#f-year", "#f-new", "#f-hide-pass", "#f-follow", "#f-ig"].forEach((s) =>
+  fillSelect("#f-year", uniq((p) => p.birth_year).reverse(), (y) => `Born ${y}`);
+  ["#q", "#f-status", "#f-pos", "#f-level", "#f-league", "#f-year", "#f-hide-pass"].forEach((s) =>
     $(s).addEventListener("input", () => { shown = PAGE; renderBoard(); }));
 }
 
-function filtered() {
+function clearFilters() {
+  ["#q", "#f-status", "#f-pos", "#f-level", "#f-league", "#f-year"].forEach((s) => { $(s).value = ""; });
+  $("#f-hide-pass").checked = true;
+  quick = ""; shown = PAGE; renderBoard();
+}
+
+// everything except the quick chip, so chip counts show what each chip would give you
+function baseFiltered() {
   const q = $("#q").value.trim().toLowerCase();
   const st = $("#f-status").value, pos = $("#f-pos").value, lvl = $("#f-level").value;
   const lg = $("#f-league").value, yr = $("#f-year").value;
-  const onlyNew = $("#f-new").checked, hidePass = $("#f-hide-pass").checked;
-  const onlyFollow = $("#f-follow").checked, onlyIg = $("#f-ig").checked;
-  let rows = DATA.players.filter((p) => {
+  const hidePass = $("#f-hide-pass").checked;
+  return DATA.players.filter((p) => {
     const s = track(p.id).status || "";
-    if (q && ![p.name, p.team, p.league, p.hometown].join(" ").toLowerCase().includes(q)) return false;
+    if (q && ![p.name, p.team, p.league, p.hometown, igHandle(p)].join(" ").toLowerCase().includes(q)) return false;
     if (st && (st === "none" ? s !== "" : s !== st)) return false;
     if (hidePass && s === "pass" && st !== "pass") return false;
     if (pos && p.position !== pos) return false;
     if (lvl && p.level !== lvl) return false;
     if (lg && p.league !== lg) return false;
     if (yr && String(p.birth_year) !== yr) return false;
-    if (onlyNew && !p.new) return false;
-    if (onlyFollow && !followUpDue(p)) return false;
-    if (onlyIg && !igHandle(p)) return false;
     return true;
   });
-  rows.sort((a, b) => {
+}
+
+function sortRows(rows) {
+  return rows.sort((a, b) => {
     let x = a[sortKey], y = b[sortKey];
     if (x == null) return 1; if (y == null) return -1;
     if (typeof x === "string") return sortDir * x.localeCompare(y);
     return sortDir * (x - y);
   });
-  return rows;
+}
+
+function filtered() {
+  const base = baseFiltered();
+  if (quick === "top") return sortRows([...base].sort((a, b) => b.score - a.score).slice(0, 100));
+  return sortRows(base.filter((p) => quickTest(quick, p)));
 }
 
 // ---------------------------------------------------------------- board
+function renderSummary() {
+  const ps = DATA.players;
+  const marked = Object.values(tracking).filter((t) => t.status && t.status !== "pass").length;
+  const cards = [
+    ["", ps.length.toLocaleString(), "prospects"],
+    ["new", ps.filter((p) => p.new).length, "new today"],
+    ["has-ig", ps.filter((p) => igHandle(p)).length, "with Instagram"],
+    ["follow", ps.filter(followUpDue).length, "follow-ups due"],
+    ["pipeline", marked, "in your pipeline"],
+  ];
+  $("#summary").innerHTML = cards.map(([k, n, l]) =>
+    `<button data-k="${k}" class="${k === "follow" && n ? "hot" : ""} ${k && k === quick ? "on" : ""}"><b>${n}</b><span>${l}</span></button>`).join("");
+}
+
+function renderChips(base) {
+  $("#chips").innerHTML = QUICK.map(([k, l]) => {
+    const n = k === "top" ? Math.min(100, base.length) : k ? base.filter((p) => quickTest(k, p)).length : base.length;
+    return `<button data-k="${k}" class="${k === quick ? "on" : ""}" role="tab" aria-selected="${k === quick}">${l}<i>${n.toLocaleString()}</i></button>`;
+  }).join("");
+}
+
+function igCell(p) {
+  const h = igHandle(p);
+  if (h) return `<a class="ig have" href="${esc(igUrl(h))}" target="_blank" rel="noopener" data-stop>@${esc(h)}</a>`;
+  return `<span class="ig find" data-find="${p.id}">Find IG</span>`;
+}
+
 function renderBoard() {
+  const base = baseFiltered();
   const rows = filtered();
-  $("#count").textContent = `${rows.length} prospects`;
+  renderChips(base);
+  renderSummary();
+  $("#count").textContent = `${rows.length.toLocaleString()} player${rows.length === 1 ? "" : "s"}` +
+    (rows.length > shown ? ` · showing ${shown}` : "");
+  $("#empty").hidden = rows.length > 0;
   $("#grid tbody").innerHTML = rows.slice(0, shown).map((p) => {
     const s = track(p.id).status || "";
     return `<tr data-id="${p.id}">
-      <td class="score">${p.score}</td>
-      <td><span class="name">${esc(p.name)}</span>${p.new ? '<span class="badge new">NEW</span>' : ""}
-        <div class="sub">${esc(p.hometown || "")}</div>
-        <div class="sub show-sm">${esc(p.position || "?")} · ${p.birth_year || "?"} · ${statLine(p)}</div></td>
-      <td class="hide-sm">${esc(p.position || "?")}</td>
-      <td class="hide-sm">${p.birth_year || "?"}</td>
-      <td>${esc(p.team)}<div class="sub">${esc(p.league)} · ${esc(p.level)}</div></td>
+      <td>${pill(p.score)}</td>
+      <td><span class="name">${esc(p.name)}</span>${p.new ? '<span class="badge new">New</span>' : ""}${followUpDue(p) ? '<span class="badge follow">Follow up</span>' : ""}
+        <div class="sub">${esc(POS_WORD[p.position] || "?")} · ${p.birth_year || "?"}${p.hometown ? ` · ${esc(p.hometown)}` : ""}</div>
+        <div class="sub show-sm-only">${esc(p.team)} · ${esc(p.league)}</div></td>
+      <td class="hide-sm">${esc(p.team)}<div class="sub">${esc(p.league)} · ${esc(p.level)}</div></td>
       <td class="hide-sm">${statLine(p)}</td>
-      <td><span class="status" data-s="${s}">${STATUS_LABEL[s]}</span>
-        ${followUpDue(p) ? '<span class="badge follow">Follow up</span>' : ""}
-        ${igHandle(p) ? `<div class="sub">@${esc(igHandle(p))}</div>` : ""}</td>
+      <td>${igCell(p)}</td>
+      <td class="hide-sm"><span class="status" data-s="${s}">${s ? STATUS_LABEL[s] : "—"}</span></td>
     </tr>`;
   }).join("");
   $("#more").hidden = rows.length <= shown;
-  document.querySelectorAll("th[data-sort]").forEach((th) => th.classList.toggle("sorted", th.dataset.sort === sortKey));
+  document.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.classList.toggle("sorted", th.dataset.sort === sortKey);
+    th.classList.toggle("asc", th.dataset.sort === sortKey && sortDir === 1);
+  });
 }
 
 // ---------------------------------------------------------------- outreach
@@ -249,8 +324,8 @@ function igFinders(p) {
   const n = encodeURIComponent(`"${p.name}"`);
   return [
     ["Google his IG", `https://www.google.com/search?q=${n}+${encodeURIComponent(p.team || "hockey")}+site%3Ainstagram.com`],
-    ["Search on Instagram", `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(p.name)}`],
-    ["Team's IG (tagged posts)", `https://www.google.com/search?q=${encodeURIComponent(`"${p.team}" hockey instagram`)}`],
+    ["Search Instagram", `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(p.name)}`],
+    ["Team's Instagram", `https://www.google.com/search?q=${encodeURIComponent(`"${p.team}" hockey instagram`)}`],
   ];
 }
 
@@ -258,19 +333,20 @@ function links(p) {
   const n = encodeURIComponent(`"${p.name}"`);
   const nh = encodeURIComponent(`"${p.name}" hockey`);
   const out = [];
-  if (p.profile_url) out.push(["Profile", p.profile_url]);
+  if (p.profile_url) out.push(["League profile", p.profile_url]);
   out.push(["Elite Prospects", `https://www.eliteprospects.com/search/player?q=${encodeURIComponent(p.name)}`]);
   out.push(["X / Twitter", `https://www.google.com/search?q=${n}+hockey+site%3Ax.com+OR+site%3Atwitter.com`]);
   out.push(["Google", `https://www.google.com/search?q=${nh}+${encodeURIComponent(p.team || "")}`]);
   out.push(["Team staff", `https://www.google.com/search?q=${encodeURIComponent(`"${p.team}" ${p.league} hockey coaching staff contact`)}`]);
-  if (p.socials?.x) out.unshift(["X: " + p.socials.x, `https://x.com/${p.socials.x.replace(/^@/, "")}`]);
+  if (p.socials?.x) out.unshift(["X: @" + p.socials.x, `https://x.com/${p.socials.x.replace(/^@/, "")}`]);
   return out;
 }
+const linkList = (arr) => arr.map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join("");
 
 function coachSet() {
   if (templates.coach || DATA.program.coach_name) return true;
   const name = (prompt("Your name for the messages (e.g. Dylan McLean):") || "").trim();
-  if (!name) { toast("Add your name in the Templates tab first"); return false; }
+  if (!name) { toast("Add your name in the Messages tab first"); return false; }
   templates = { ...templates, coach: name };
   store.set("wu-templates", templates);
   loadTemplateForm();
@@ -313,79 +389,143 @@ function copy(text, what, btn) {
   prompt(`Copy the ${what.toLowerCase()}:`, text);
 }
 
-function openDetail(id) {
+function dmInfo(x) {
+  if (!x.dm_date) return "Not messaged yet.";
+  const d = daysSince(x.dm_date);
+  return `Messaged ${d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`} (${x.dm_date})` +
+    (x.followups ? ` · ${x.followups} follow-up${x.followups > 1 ? "s" : ""}, last ${x.followup_date || ""}` : "") +
+    (x.status === "contacted" && d >= FOLLOW_UP_DAYS ? " · time for a follow-up" : "");
+}
+
+function openDetail(id, list) {
   const p = DATA.players.find((x) => x.id === id);
   if (!p) return;
+  if (list) navList = list;
+  navIdx = navList.indexOf(id);
   const t = track(id);
+  let status = t.status || "";
   const stats = p.position === "G"
     ? [["GP", p.gp], ["GAA", p.gaa?.toFixed(2)], ["SV%", p.sv_pct?.toFixed(3)]]
     : [["GP", p.gp], ["G", p.g], ["A", p.a], ["PTS", p.pts], ["PPG", p.ppg], ["+/-", p.plus_minus], ["PIM", p.pim]];
-  const bio = [p.shoots && `Shoots ${p.shoots}`, p.height, p.weight && `${p.weight} lbs`, p.hometown, p.nationality, p.dob && `DOB ${p.dob}`].filter(Boolean);
+  const bio = [p.shoots && `Shoots ${p.shoots}`, p.height, p.weight && `${p.weight} lbs`, p.hometown, p.nationality, p.dob && `Born ${p.dob}`].filter(Boolean);
+  const h0 = igHandle(p);
   const emailTo = t.email || p.email || "";
+
   $("#detail-body").innerHTML = `<div class="detail">
-    <h2>${esc(p.name)} ${p.new ? '<span class="badge new">NEW</span>' : ""}</h2>
-    <div class="muted">${esc(POS_WORD[p.position] || "?")} · ${p.birth_year || "birth year ?"} · ${esc(p.team)} (${esc(p.league)}, ${esc(p.level)})</div>
-    <div class="muted">${bio.map(esc).join(" · ")}</div>
+    <div class="d-head">
+      ${pill(p.score)}
+      <div>
+        <h2>${esc(p.name)}${p.new ? ' <span class="badge new">New</span>' : ""}</h2>
+        <div class="d-line">${esc(POS_WORD[p.position] ? POS_WORD[p.position][0].toUpperCase() + POS_WORD[p.position].slice(1) : "Position ?")} · ${p.birth_year || "birth year ?"} · <b>${esc(p.team)}</b> <span class="muted">(${esc(p.league)}, ${esc(p.level)})</span></div>
+        <div class="muted small">${bio.map(esc).join(" · ")}</div>
+      </div>
+    </div>
     <div class="stats-grid">
-      <div><b>${p.score}</b><span>Score</span></div>
       ${p.production_pct != null ? `<div><b>${Math.round(p.production_pct * 100)}%</b><span>vs league</span></div>` : ""}
-      ${stats.filter(([, v]) => v != null && v !== undefined).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join("")}
+      ${stats.filter(([, v]) => v != null).map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join("")}
     </div>
     ${p.notes?.length ? `<ul class="notes-list">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
-    <div class="links">${links(p).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join("")}</div>
-    <div class="ig-box">
-      <h3>Instagram</h3>
-      <label class="block">Handle <input id="d-ig" value="${esc(igHandle(p))}" placeholder="@handle (paste once you find him)" autocapitalize="off" autocorrect="off"></label>
-      <div id="d-ig-find" class="links"${igHandle(p) ? " hidden" : ""}>${igFinders(p).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join("")}</div>
-      <div class="row">
-        <button id="d-dm-go">Copy DM &amp; open chat</button>
-        <button id="d-followup" class="ghost">Copy follow-up</button>
-        <button id="d-copy-dm" class="ghost">Copy DM only</button>
+
+    <div class="statusbar" id="d-status">${STATUSES.map(([v, l]) =>
+      `<button data-s="${v}" class="${v === status ? "on" : ""}">${l}</button>`).join("")}</div>
+
+    <div class="steps">
+      <div class="step ${h0 ? "done" : ""}" id="s-find">
+        <h4><span class="n"><b>1</b></span> Find his Instagram</h4>
+        <div class="links">${linkList(igFinders(p))}</div>
+        <p class="sub">Check the profile picture, team and age match before you save it. Team pages often tag their players.</p>
       </div>
-      <p class="sub" id="d-dm-info">${t.dm_date ? `DM'd ${esc(t.dm_date)} (${daysSince(t.dm_date)} days ago)${t.followups ? ` · ${t.followups} follow-up${t.followups > 1 ? "s" : ""}, last ${esc(t.followup_date || "")}` : ""}` : "Not DM'd yet"}</p>
+      <div class="step ${h0 ? "done" : ""}" id="s-save">
+        <h4><span class="n"><b>2</b></span> Save his handle</h4>
+        <div class="handle-row">
+          <div class="at"><input id="d-ig" value="${esc(h0)}" placeholder="handle, or paste his profile link" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></div>
+          <a id="d-ig-open" class="button ghost small" target="_blank" rel="noopener" href="${h0 ? esc(igUrl(h0)) : "#"}"${h0 ? "" : " hidden"}>View profile</a>
+        </div>
+      </div>
+      <div class="step ${t.dm_date ? "done" : ""}" id="s-dm">
+        <h4><span class="n"><b>3</b></span> Message him</h4>
+        <div class="row">
+          <button id="d-dm-go" class="big">Copy DM &amp; open chat</button>
+          <button id="d-followup" class="ghost">Copy follow-up</button>
+          <button id="d-copy-dm" class="ghost">Copy DM only</button>
+        </div>
+        <p class="sub" id="d-dm-info">${esc(dmInfo(t))}</p>
+      </div>
     </div>
-    <label class="block">Status
-      <select id="d-status">${STATUSES.map(([v, l]) => `<option value="${v}" ${v === (t.status || "") ? "selected" : ""}>${l}</option>`).join("")}</select>
-    </label>
-    <label class="block">Email / phone found <input id="d-email" value="${esc(emailTo)}" placeholder="player@email.com"></label>
-    <label class="block">Notes <textarea id="d-note" rows="3" placeholder="Video, coach feedback, grades…">${esc(t.note || "")}</textarea></label>
-    <div class="row">
-      <button id="d-copy-email" class="ghost">Copy email</button>
-      <button id="d-mail" class="ghost">Open in mail app</button>
-    </div>
-    <p class="sub">Found via ${esc(p.source)} · first seen ${esc(p.first_seen)}${t.updated ? ` · updated ${esc(t.updated)}` : ""}</p>
+
+    <label class="block">My notes <textarea id="d-note" rows="3" placeholder="Video, coach feedback, grades, what he said…">${esc(t.note || "")}</textarea></label>
+
+    <details class="extra">
+      <summary>Email instead</summary>
+      <label class="block">His email or phone <input id="d-email" value="${esc(emailTo)}" placeholder="player@email.com or phone"></label>
+      <div class="row">
+        <button id="d-copy-email" class="ghost">Copy email</button>
+        <button id="d-mail" class="ghost">Open in mail app</button>
+      </div>
+    </details>
+    <details class="extra">
+      <summary>More about him</summary>
+      <div class="links" style="margin-top:8px">${linkList(links(p))}</div>
+    </details>
+    <p class="sub foot">Found via ${esc(p.source)} · first seen ${esc(p.first_seen)}${t.updated ? ` · you updated ${esc(t.updated)}` : ""}</p>
   </div>`;
-  const save = () => { setTrack(id, { status: $("#d-status").value, note: $("#d-note").value, email: $("#d-email").value.trim(), ig: $("#d-ig").value.trim().replace(/^@/, "") }); renderBoard(); renderPipeline(); };
+
   const today = localToday;
-  const refreshDmInfo = () => {
-    const x = track(id);
-    $("#d-dm-info").textContent = x.dm_date
-      ? `DM'd ${x.dm_date} (${daysSince(x.dm_date)} days ago)` + (x.followups ? ` · ${x.followups} follow-up${x.followups > 1 ? "s" : ""}, last ${x.followup_date || ""}` : "")
-      : "Not DM'd yet";
+  const curHandle = () => cleanHandle($("#d-ig").value);
+  const save = () => {
+    setTrack(id, { status, note: $("#d-note").value, email: $("#d-email").value.trim(), ig: curHandle() });
+    renderBoard(); renderPipeline();
   };
-  $("#d-ig").addEventListener("change", () => { save(); $("#d-ig-find").hidden = !!igHandle(p); });
+  const setStatus = (s) => {
+    status = s;
+    document.querySelectorAll("#d-status button").forEach((b) => b.classList.toggle("on", b.dataset.s === s));
+  };
+  const refreshDm = () => {
+    $("#d-dm-info").textContent = dmInfo(track(id));
+    $("#s-dm").classList.toggle("done", !!track(id).dm_date);
+  };
+  const refreshHandle = () => {
+    const h = curHandle();
+    $("#d-ig-open").hidden = !h;
+    if (h) $("#d-ig-open").href = igUrl(h);
+    $("#s-find").classList.toggle("done", !!h);
+    $("#s-save").classList.toggle("done", !!h);
+  };
+
+  $("#d-status").onclick = (e) => {
+    const b = e.target.closest("button[data-s]"); if (!b) return;
+    setStatus(b.dataset.s); save(); toast(b.dataset.s ? `Marked ${STATUS_LABEL[b.dataset.s]}` : "Cleared");
+  };
+  $("#d-ig").addEventListener("input", refreshHandle);
+  $("#d-ig").addEventListener("change", () => {
+    const raw = $("#d-ig").value.trim(), h = curHandle();
+    if (raw && !h) { toast("That doesn't look like an Instagram handle"); return; }
+    $("#d-ig").value = h;
+    if (h && !status) setStatus("verified");   // finding his IG means he's worth a look
+    save(); refreshHandle();
+    if (h) toast(`Saved @${h}`);
+  });
   $("#d-dm-go").onclick = () => {
     if (!coachSet()) return;
-    const h = $("#d-ig").value.trim().replace(/^@/, "");
+    const h = curHandle();
     // copy + open in the same tap: phones block new tabs opened after a wait
     copy(fill(templates.dm, p), "DM", $("#d-dm-go"));
-    if (!h) { toast("DM copied - find his IG first, then paste it"); $("#d-ig-find").hidden = false; return; }
-    if (!t.status || t.status === "verified") $("#d-status").value = "contacted";
+    if (!h) { toast("DM copied. Find and save his Instagram first"); $("#d-ig").focus(); return; }
+    if (!status || status === "verified") setStatus("contacted");
     save();
     if (!track(id).dm_date) setTrack(id, { dm_date: today() });
     // ig.me/m/<handle> opens the DM thread straight away in the app
     window.open(`https://ig.me/m/${encodeURIComponent(h)}`, "_blank", "noopener");
-    refreshDmInfo();
+    refreshDm(); renderBoard();
   };
   $("#d-followup").onclick = () => {
     if (!coachSet()) return;
     copy(fill(templates.followup, p), "Follow-up", $("#d-followup"));
     setTrack(id, { followups: (track(id).followups || 0) + 1, followup_date: today(), dm_date: track(id).dm_date || today() });
-    const h = igHandle(p);
+    const h = curHandle();
     if (h) window.open(`https://ig.me/m/${encodeURIComponent(h)}`, "_blank", "noopener");
-    renderBoard(); refreshDmInfo();
+    renderBoard(); refreshDm();
   };
-  $("#d-status").addEventListener("change", save);
   $("#d-note").addEventListener("change", save);
   $("#d-email").addEventListener("change", save);
   $("#d-copy-email").onclick = () => coachSet() && copy(`${fill(templates.subject, p)}\n\n${fill(templates.email, p)}`, "Email", $("#d-copy-email"));
@@ -393,19 +533,35 @@ function openDetail(id) {
   $("#d-mail").onclick = () => {
     const to = $("#d-email").value.trim();
     location.href = `mailto:${to.includes("@") && !to.startsWith("@") ? encodeURIComponent(to) : ""}?subject=${encodeURIComponent(fill(templates.subject, p))}&body=${encodeURIComponent(fill(templates.email, p))}`;
-    if (!track(id).status || track(id).status === "verified") { $("#d-status").value = "contacted"; save(); }
+    if (!status || status === "verified") { setStatus("contacted"); save(); }
   };
+
+  $("#d-pos").textContent = navIdx >= 0 ? `${navIdx + 1} of ${navList.length.toLocaleString()}` : "";
+  $("#d-prev").disabled = navIdx <= 0;
+  $("#d-next").disabled = navIdx < 0 || navIdx >= navList.length - 1;
   if (!$("#detail").open) $("#detail").showModal();
+  $("#detail").scrollTop = 0;
+}
+
+function step(dir) {
+  const i = navIdx + dir;
+  if (i < 0 || i >= navList.length) return;
+  // save anything typed but not yet committed (change fires on blur)
+  document.activeElement?.blur?.();
+  openDetail(navList[i]);
 }
 
 // ---------------------------------------------------------------- pipeline
 function renderPipeline() {
   const byId = Object.fromEntries(DATA.players.map((p) => [p.id, p]));
   $("#pipeline-cols").innerHTML = STATUSES.filter(([v]) => v).map(([v, l]) => {
-    const ids = Object.entries(tracking).filter(([id, t]) => t.status === v && byId[id]).map(([id]) => id);
-    return `<div class="col"><h3>${l} (${ids.length})</h3>${ids.map((id) => {
-      const p = byId[id];
-      return `<div class="card" data-id="${id}"><b>${esc(p.name)}</b> <span class="sub">${esc(p.position || "")} ${p.birth_year || ""}</span><div class="sub">${esc(p.team)} · ${esc(p.league)}</div></div>`;
+    const ids = Object.entries(tracking).filter(([id, t]) => t.status === v && byId[id])
+      .sort(([, a], [, b]) => (b.ts || 0) - (a.ts || 0)).map(([id]) => id);
+    return `<div class="col" data-s="${v}"><h3>${l} <b>${ids.length}</b></h3>${ids.map((id) => {
+      const p = byId[id], h = igHandle(p);
+      return `<div class="card" data-id="${id}"><b>${esc(p.name)}</b> <span class="sub">${esc(p.position || "")} ${p.birth_year || ""}</span>
+        ${followUpDue(p) ? '<span class="badge follow">Follow up</span>' : ""}
+        <div class="sub">${esc(p.team)} · ${esc(p.league)}</div>${h ? `<div class="sub">@${esc(h)}</div>` : ""}</div>`;
     }).join("") || '<p class="sub">Nobody yet</p>'}</div>`;
   }).join("");
 }
@@ -413,10 +569,10 @@ function renderPipeline() {
 // ---------------------------------------------------------------- sources / settings
 function renderSources() {
   $("#sources-body").innerHTML = (DATA.sources || []).map((s) =>
-    `<tr><td>${esc(s.name)}</td><td>${esc(s.type)}</td><td>${s.count}</td>
+    `<tr><td>${esc(s.name)}</td><td>${s.count.toLocaleString()}</td>
      <td>${s.ok ? '<span class="ok">OK</span>' : s.setup ? '<span class="muted">Needs URL</span>'
        : `<span class="bad">Failed</span> <span class="sub">${esc(s.error)}</span>`}</td></tr>`).join("")
-    || '<tr><td colspan="4" class="muted">No run yet.</td></tr>';
+    || '<tr><td colspan="3" class="muted">No run yet.</td></tr>';
 }
 
 function loadTemplateForm() {
@@ -435,11 +591,11 @@ function setupSettings() {
     templates = { coach: $("#t-coach").value, coach_email: $("#t-coach-email").value, coach_phone: $("#t-coach-phone").value,
       subject: $("#t-subject").value, email: $("#t-email").value, dm: $("#t-dm").value,
       followup: $("#t-followup").value };
-    store.set("wu-templates", templates); toast("Templates saved");
+    store.set("wu-templates", templates); toast("Messages saved");
   };
   $("#t-reset").onclick = () => {
     templates = { ...DEFAULT_TEMPLATES, coach: $("#t-coach").value, coach_email: $("#t-coach-email").value, coach_phone: $("#t-coach-phone").value };
-    store.set("wu-templates", templates); loadTemplateForm(); toast("Templates reset");
+    store.set("wu-templates", templates); loadTemplateForm(); toast("Messages reset");
   };
   $("#backup").onclick = () => download("wittenberg-recruiting-backup.json",
     JSON.stringify({ tracking, templates }, null, 1), "application/json");
@@ -473,21 +629,52 @@ function exportCsv() {
 }
 
 // ---------------------------------------------------------------- init
+function showTab(name) {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
+  if (name === "pipeline") renderPipeline();
+}
+
 function setupEvents() {
-  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${b.dataset.tab}`));
-    if (b.dataset.tab === "pipeline") renderPipeline();
-  }));
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
   document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;
     if (k === sortKey) sortDir *= -1; else { sortKey = k; sortDir = ["name", "team", "position"].includes(k) ? 1 : -1; }
     renderBoard();
   }));
-  $("#grid tbody").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-id]"); if (tr) openDetail(tr.dataset.id); });
-  $("#pipeline-cols").addEventListener("click", (e) => { const c = e.target.closest(".card[data-id]"); if (c) openDetail(c.dataset.id); });
+  $("#chips").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-k]"); if (!b) return;
+    quick = b.dataset.k; shown = PAGE; renderBoard();
+  });
+  $("#summary").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-k]"); if (!b) return;
+    if (b.dataset.k === "pipeline") return showTab("pipeline");
+    quick = quick === b.dataset.k ? "" : b.dataset.k; shown = PAGE; renderBoard();
+  });
+  $("#grid tbody").addEventListener("click", (e) => {
+    if (e.target.closest("[data-stop]")) return;   // the @handle link opens his profile
+    const tr = e.target.closest("tr[data-id]"); if (!tr) return;
+    openDetail(tr.dataset.id, filtered().map((p) => p.id));
+    if (e.target.closest("[data-find]")) setTimeout(() => $("#s-find")?.scrollIntoView({ block: "center" }), 50);
+  });
+  $("#pipeline-cols").addEventListener("click", (e) => {
+    const c = e.target.closest(".card[data-id]"); if (!c) return;
+    const col = [...c.closest(".col").querySelectorAll(".card[data-id]")].map((x) => x.dataset.id);
+    openDetail(c.dataset.id, col);
+  });
+  $("#d-prev").onclick = () => step(-1);
+  $("#d-next").onclick = () => step(1);
+  document.addEventListener("keydown", (e) => {
+    if (!$("#detail").open || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+    if (e.key === "ArrowRight" || e.key === "j") step(1);
+    if (e.key === "ArrowLeft" || e.key === "k") step(-1);
+  });
+  // tap outside the card to close it
+  $("#detail").addEventListener("click", (e) => { if (e.target === $("#detail")) $("#detail").close(); });
   $("#more").onclick = () => { shown += PAGE; renderBoard(); };
   $("#export").onclick = exportCsv;
+  $("#clear").onclick = clearFilters;
+  $("#empty-clear").onclick = clearFilters;
 }
 
 async function init() {
@@ -500,10 +687,10 @@ async function init() {
   } catch {}
   if (DATA.generated) {
     const failed = (DATA.sources || []).filter((s) => !s.ok && !s.setup).length;
-    $("#meta").textContent = `Updated ${DATA.generated} · ${DATA.season} season · ${DATA.count} prospects · ${DATA.new_count} new today` +
+    $("#meta").textContent = `Updated ${DATA.generated} · ${DATA.season} season` +
       (failed ? ` · ${failed} source${failed > 1 ? "s" : ""} failed` : "");
   } else {
-    $("#meta").textContent = "No data yet - run the daily pull from the Actions tab.";
+    $("#meta").textContent = "No data yet. Run the daily pull from the Actions tab.";
   }
   setupFilters();
   setupSettings();

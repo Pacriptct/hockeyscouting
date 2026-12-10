@@ -323,3 +323,12 @@ def test_local_runs_write_ignored_file(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     pipeline.run(cfg, today=date(2026, 10, 1), out_dir=tmp_path)
     assert (tmp_path / "prospects.json").exists()
+
+
+def test_social_handles_cleaned():
+    from scout.columns import handle
+    assert handle("@jdoe_19") == "jdoe_19"
+    assert handle("https://www.instagram.com/j.doe/?igsh=abc") == "j.doe"
+    # stats columns called IG / X hold numbers, not handles
+    assert handle("1") == "" and handle("0") == "" and handle("12") == ""
+    assert handle("") == "" and handle(None) == ""

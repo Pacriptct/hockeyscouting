@@ -43,6 +43,16 @@ ALIASES = {
 }
 
 
+def handle(v) -> str:
+    """'@jdoe', 'instagram.com/jdoe/?igsh=..' -> 'jdoe'. Numbers and junk -> ''."""
+    h = str(v or "").strip()
+    h = re.sub(r"^(https?://)?(www\.)?(instagram|x|twitter)\.com/", "", h, flags=re.I)
+    h = re.split(r"[/?#\s]", h.lstrip("@"), maxsplit=1)[0]
+    if not re.fullmatch(r"[A-Za-z0-9._]{2,30}", h) or not re.search(r"[A-Za-z]", h):
+        return ""
+    return h
+
+
 def clean_header(h: str) -> str:
     h = (h or "").strip().lower()
     if h in {"+/-", "sv%"}:
@@ -120,11 +130,13 @@ def row_to_player(values: dict, *, team="", league="", level="Other",
     dob = (values.get("dob") or "").strip()
     by = parse_birth_year(values.get("birth_year")) or parse_birth_year(dob)
 
+    # Some stats tables have short columns like "IG" or "X" that are numbers, not
+    # handles (GameSheet's EHL tables, for one). Only keep values that look like a handle.
     socials = {}
-    if values.get("instagram"):
-        socials["instagram"] = values["instagram"].strip()
-    if values.get("twitter"):
-        socials["x"] = values["twitter"].strip()
+    for key, out in (("instagram", "instagram"), ("twitter", "x")):
+        h = handle(values.get(key))
+        if h:
+            socials[out] = h
 
     sv = to_float(values.get("sv_pct"))
     if sv is not None and sv > 1.5:  # 91.5 -> .915
