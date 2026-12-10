@@ -296,3 +296,14 @@ details.extra summary { cursor: pointer; font-weight: 600; color: var(--muted); 
 }
 .show-sm-only { display: none; }
 @media (max-width: 700px) { .show-sm-only { display: block; } }
+
+/* ---------- sign in ---------- */
+#login { border: 0; border-radius: var(--radius); padding: 0; width: min(360px, 92vw); background: var(--panel); color: var(--text); box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+#login::backdrop { background: var(--bg); }
+.login-box { display: grid; gap: 10px; padding: 24px; justify-items: stretch; }
+.login-box .logo { justify-self: center; width: 56px; height: 56px; }
+.login-box .logo img { width: 40px; height: 40px; }
+.login-box h2 { margin: 0 0 6px; font-size: 17px; text-align: center; }
+.login-box .bad:empty { display: none; }
+#meta-user { font-weight: 600; }
+#pw-form .row { align-self: end; }

@@ -1,5 +1,6 @@
 // Wittenberg recruiting board. Data comes from data/prospects.json (rebuilt
-// every day). Statuses, notes and templates are saved in this browser.
+// every day). On the homelab you sign in: statuses and IG handles are shared between
+// everyone, your notes and message templates are yours. Elsewhere it all stays in this browser.
 
 const STATUSES = [
   ["", "Not reviewed"],
@@ -62,9 +63,12 @@ Wittenberg University Men's Hockey
 
 const POS_WORD = { F: "forward", D: "defenseman", G: "goalie" };
 
+let ME = null;                     // {user, name} once signed in on the homelab
+// each login keeps its own copy in the browser, so sharing a laptop doesn't mix up notes
+const nsKey = (k) => (ME ? `${k}@${ME.user}` : k);
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  raw(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  get(k, d) { try { const v = localStorage.getItem(nsKey(k)); return v ? JSON.parse(v) : d; } catch { return d; } },
+  raw(k, v) { try { localStorage.setItem(nsKey(k), JSON.stringify(v)); } catch {} },
   set(k, v) {
     this.raw(k, v);
     if (k === "wu-templates") this.raw("wu-templates-ts", Date.now());
@@ -96,6 +100,7 @@ const sync = {
   async pull() {
     try {
       const r = await fetch(`api/state?ts=${Date.now()}`, { cache: "no-store" });
+      if (r.status === 401) { showLogin(); return false; }
       if (!r.ok) return false;
       const fresh = this.merge(await r.json());
       this.on = true;
@@ -108,18 +113,23 @@ const sync = {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       fetch("api/state", { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tracking, templates, templates_ts: store.get("wu-templates-ts", 0) }) }).catch(() => {});
+        body: JSON.stringify({ tracking, templates, templates_ts: store.get("wu-templates-ts", 0) }) })
+        .then((r) => { if (r.status === 401) showLogin(); }).catch(() => {});
     }, 600);
   },
 };
 
 let DATA = { players: [], sources: [], program: {} };
-let tracking = store.get("wu-tracking", {});   // id -> {status, note, updated}
-let templates = (() => {
+let tracking = store.get("wu-tracking", {});   // id -> {status, note, updated, by}
+function localTemplates() {
   const saved = store.get("wu-templates", {});
   for (const [k, olds] of Object.entries(OLD_DEFAULTS)) if (olds.includes(saved[k])) delete saved[k];
   return { ...DEFAULT_TEMPLATES, ...saved };
-})();
+}
+let templates = localTemplates();
+// the name that goes in your messages: your own setting, else your login name
+const myName = () => templates.coach || (ME ? ME.name : DATA.program.coach_name) || "";
+const progVal = (k) => (ME ? "" : DATA.program[k] || "");   // config contact details are the owner's, not everyone's
 let sortKey = "score", sortDir = -1, shown = PAGE;
 
 const $ = (s) => document.querySelector(s);
@@ -333,10 +343,10 @@ function fill(tpl, p) {
   const vals = {
     first, last: nameCase(p.last_name || rest.join(" ")), name: nameCase(p.name), team: p.team || "your team",
     league: p.league || "", position: POS_WORD[p.position] || "player",
-    coach: templates.coach || DATA.program.coach_name || "",
-    me: templates.coach || DATA.program.coach_name || "",
-    coach_email: templates.coach_email || DATA.program.coach_email || "",
-    coach_phone: templates.coach_phone || DATA.program.coach_phone || "",
+    coach: myName(),
+    me: myName(),
+    coach_email: templates.coach_email || progVal("coach_email"),
+    coach_phone: templates.coach_phone || progVal("coach_phone"),
   };
   return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m)).trim();
 }
@@ -365,7 +375,7 @@ function links(p) {
 const linkList = (arr) => arr.map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(l)}</a>`).join("");
 
 function coachSet() {
-  if (templates.coach || DATA.program.coach_name) return true;
+  if (myName()) return true;
   const name = (prompt("Your name for the messages (e.g. Dylan McLean):") || "").trim();
   if (!name) { toast("Add your name in the Messages tab first"); return false; }
   templates = { ...templates, coach: name };
@@ -494,7 +504,7 @@ function openDetail(id, list) {
       <summary>More about him</summary>
       <div class="links" style="margin-top:8px">${linkList(links(p))}</div>
     </details>
-    <p class="sub foot">Found via ${esc(p.source)} · first seen ${esc(p.first_seen)}${t.updated ? ` · you updated ${esc(t.updated)}` : ""}</p>
+    <p class="sub foot">Found via ${esc(p.source)} · first seen ${esc(p.first_seen)}${t.updated ? ` · updated ${esc(t.updated)}${t.by ? ` by ${esc(t.by)}` : ""}` : ""}</p>
   </div>`;
 
   const today = localToday;
@@ -658,9 +668,9 @@ function renderSources() {
 }
 
 function loadTemplateForm() {
-  $("#t-coach").value = templates.coach || DATA.program.coach_name || "";
-  $("#t-coach-email").value = templates.coach_email || DATA.program.coach_email || "";
-  $("#t-coach-phone").value = templates.coach_phone || DATA.program.coach_phone || "";
+  $("#t-coach").value = myName();
+  $("#t-coach-email").value = templates.coach_email || progVal("coach_email");
+  $("#t-coach-phone").value = templates.coach_phone || progVal("coach_phone");
   $("#t-subject").value = templates.subject;
   $("#t-email").value = templates.email;
   $("#t-dm").value = templates.dm;
@@ -759,8 +769,56 @@ function setupEvents() {
   $("#empty-clear").onclick = clearFilters;
 }
 
+// ---------- sign in ----------
+async function api(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let j = {}; try { j = await r.json(); } catch {}
+  return { ok: r.ok, status: r.status, ...j };
+}
+function showLogin() {
+  const d = $("#login"); if (!d || d.open) return;
+  d.showModal(); $("#l-user").focus();
+}
+function setupAccount() {
+  $("#login-form").onsubmit = async (e) => {
+    e.preventDefault();
+    $("#l-err").textContent = "";
+    const r = await api("api/login", { user: $("#l-user").value, password: $("#l-pass").value });
+    if (r.ok) location.reload();
+    else { $("#l-err").textContent = r.error || "Couldn't sign in."; $("#l-pass").value = ""; $("#l-pass").focus(); }
+  };
+  $("#login").addEventListener("cancel", (e) => e.preventDefault());   // no board without signing in
+  $("#logout").onclick = async () => { await api("api/logout"); location.reload(); };
+  $("#pw-form").onsubmit = async (e) => {
+    e.preventDefault();
+    if ($("#pw-new").value !== $("#pw-new2").value) return toast("New passwords don't match");
+    const r = await api("api/password", { old: $("#pw-old").value, new: $("#pw-new").value });
+    toast(r.ok ? "Password changed" : r.error || "Couldn't change it");
+    if (r.ok) e.target.reset();
+  };
+}
+async function whoAmI() {
+  try {
+    const r = await fetch(`api/me?ts=${Date.now()}`, { cache: "no-store" });
+    if (r.status === 401) return "login";
+    if (!r.ok) return null;
+    ME = await r.json();
+    // pre-login copies in this browser are now on the server under their owner; don't leave them lying around
+    for (const k of ["wu-tracking", "wu-templates", "wu-templates-ts"]) localStorage.removeItem(k);
+    tracking = store.get("wu-tracking", {});
+    templates = localTemplates();
+    $("#account").hidden = false;
+    $("#who").textContent = ME.name;
+    $("#meta-user").textContent = ` · ${ME.name}`;
+    return "ok";
+  } catch { return null; }
+}
+
 async function init() {
   setupEvents();
+  setupAccount();
+  // on the homelab the board needs a login; anywhere else (a local file) it just runs
+  if ((await whoAmI()) === "login") { showLogin(); return; }
   try {
     // a run on my own computer writes prospects.local.json - use it if it's there
     let r = await fetch(`data/prospects.local.json?ts=${Date.now()}`).catch(() => null);

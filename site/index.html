@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ba0c2f">
 <title>Wittenberg Hockey Recruiting</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header class="top">
@@ -14,7 +14,7 @@
       <div class="logo"><img src="img/flying-w.png" alt="Wittenberg Flying W"></div>
       <div>
         <h1>Wittenberg Hockey <span>Recruiting</span></h1>
-        <p id="meta" class="muted">Loading…</p>
+        <p class="muted"><span id="meta">Loading…</span><span id="meta-user"></span></p>
       </div>
     </div>
     <nav class="tabs">
@@ -87,6 +87,16 @@
   </section>
 
   <section id="tab-settings" class="tab">
+    <div class="panel narrow" id="account" hidden>
+      <h3>Account</h3>
+      <p class="muted small">Signed in as <b id="who"></b>. Statuses and Instagram handles are shared with everyone on the board, and each change shows who made it. Your notes and the messages below are only yours.</p>
+      <form id="pw-form" class="grid3">
+        <label class="block">Current password <input id="pw-old" type="password" autocomplete="current-password" required></label>
+        <label class="block">New password <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label class="block">New password again <input id="pw-new2" type="password" autocomplete="new-password" minlength="8" required></label>
+        <div class="row"><button type="submit">Change password</button><button type="button" id="logout" class="ghost">Sign out</button></div>
+      </form>
+    </div>
     <div class="panel narrow">
       <h3>You</h3>
       <div class="grid3">
@@ -116,6 +126,16 @@
   </section>
 </main>
 
+<dialog id="login" aria-label="Sign in">
+  <form id="login-form" class="login-box">
+    <div class="logo"><img src="img/flying-w.png" alt="Wittenberg Flying W"></div>
+    <h2>Wittenberg Hockey Recruiting</h2>
+    <label class="block">Username <input id="l-user" autocomplete="username" autocapitalize="none" required></label>
+    <label class="block">Password <input id="l-pass" type="password" autocomplete="current-password" required></label>
+    <p id="l-err" class="bad small" role="alert"></p>
+    <button type="submit">Sign in</button>
+  </form>
+</dialog>
 <dialog id="detail" aria-label="Player">
   <div class="d-nav">
     <button id="d-prev" class="ghost small" aria-label="Previous player">‹ Prev</button>
@@ -127,6 +147,6 @@
 </dialog>
 
 <div id="toast" role="status"></div>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
