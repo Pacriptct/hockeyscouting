@@ -61,7 +61,7 @@ h3 { margin: 0 0 8px; font-size: 15px; }
   width: 42px; height: 42px; border-radius: 10px; background: #ba0c2f; /* official red in both themes */
   display: grid; place-items: center; flex: none;
 }
-.logo img { width: 30px; height: 30px; object-fit: contain; display: block; }
+.logo img { width: 34px; height: 30px; object-fit: contain; display: block; }
 .top h1 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
 .top h1 span { color: var(--muted); font-weight: 500; }
 .top p { margin: 0; font-size: 12px; }
@@ -302,7 +302,7 @@ details.extra summary { cursor: pointer; font-weight: 600; color: var(--muted); 
 #login::backdrop { background: var(--bg); }
 .login-box { display: grid; gap: 10px; padding: 24px; justify-items: stretch; }
 .login-box .logo { justify-self: center; width: 56px; height: 56px; }
-.login-box .logo img { width: 40px; height: 40px; }
+.login-box .logo img { width: 46px; height: 40px; }
 .login-box h2 { margin: 0 0 6px; font-size: 17px; text-align: center; }
 .login-box .bad:empty { display: none; }
 #meta-user { font-weight: 600; }
