@@ -146,6 +146,20 @@ function cleanHandle(v) {
 }
 const igHandle = (p) => cleanHandle(track(p.id).ig) || cleanHandle(p.socials?.instagram);
 const igUrl = (h) => `https://www.instagram.com/${encodeURIComponent(h)}/`;
+
+// ---------- IG suggestions ----------
+// The homelab searches for each player's Instagram in the background (top prospects, new players
+// and anyone you've marked) and ranks the accounts it finds. They're only suggestions: you pick.
+let IG = {};                                   // id -> {ts, cands: [{h, conf, why}]}
+const SUGGEST_MIN = 60;                        // below this it's a guess, not a suggestion
+const igCands = (id) => (IG[id]?.cands || []).filter((c) => !(track(id).ig_no || []).includes(c.h));
+const igSuggest = (p) => (igHandle(p) ? null : igCands(p.id).find((c) => c.conf >= SUGGEST_MIN) || null);
+async function loadIg() {
+  try {
+    const r = await fetch(`api/ig?ts=${Date.now()}`, { cache: "no-store" });
+    if (r.ok) IG = await r.json();
+  } catch {}
+}
 // dates are stored as local YYYY-MM-DD so "today" matches the coach's clock
 const localToday = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const daysSince = (d) => d ? Math.round((Date.parse(localToday() + "T00:00:00") - Date.parse(d + "T00:00:00")) / 86400000) : null;
@@ -174,6 +188,7 @@ const QUICK = [
   ["top", "Top 100"],
   ["new", "New today"],
   ["fit-no-ig", "Good fit, no IG yet"],
+  ["suggested", "IG suggested"],
   ["has-ig", "Has IG"],
   ["follow", "Follow-ups due"],
   ["talking", "Talking"],
@@ -184,6 +199,7 @@ function quickTest(k, p) {
     case "new": return !!p.new;
     case "fit-no-ig": return s === "verified" && !igHandle(p);
     case "has-ig": return !!igHandle(p);
+    case "suggested": return !!igSuggest(p);
     case "follow": return followUpDue(p);
     case "talking": return s === "talking" || s === "visit";
     default: return true;
@@ -272,6 +288,8 @@ function renderChips(base) {
 function igCell(p) {
   const h = igHandle(p);
   if (h) return `<a class="ig have" href="${esc(igUrl(h))}" target="_blank" rel="noopener" data-stop>@${esc(h)}</a>`;
+  const s = igSuggest(p);
+  if (s) return `<span class="ig maybe" data-find="${p.id}" title="Suggested match, ${s.conf}% sure. Tap to check it">@${esc(s.h)}?</span>`;
   return `<span class="ig find" data-find="${p.id}">Find IG</span>`;
 }
 
@@ -432,6 +450,7 @@ function openDetail(id, list) {
     <div class="steps">
       <div class="step ${h0 ? "done" : ""}" id="s-find">
         <h4><span class="n"><b>1</b></span> Find his Instagram</h4>
+        <div id="d-sugg" class="sugg"></div>
         <div class="links">${linkList(igFinders(p))}</div>
         <p class="sub">Check the profile picture, team and age match before you save it. Team pages often tag their players.</p>
       </div>
@@ -491,6 +510,51 @@ function openDetail(id, list) {
     $("#s-find").classList.toggle("done", !!h);
     $("#s-save").classList.toggle("done", !!h);
   };
+
+  // best-match Instagram accounts from the homelab search
+  const renderSugg = (busy) => {
+    const box = $("#d-sugg"); if (!box) return;
+    if (!sync.on) { box.hidden = true; return; }       // no homelab API (e.g. opened elsewhere)
+    const cands = igCands(id), when = IG[id]?.ts;
+    const again = `<button class="ghost small" id="d-ig-search"${busy ? " disabled" : ""}>${busy ? "Searching…" : when ? "Search again" : "Find matches"}</button>`;
+    if (!cands.length) {
+      box.innerHTML = `<div class="sugg-empty"><span class="muted small">${busy ? "Looking for him on Instagram, a few seconds…" :
+        when ? "No likely accounts found. Try the searches below." : "Not searched yet."}</span>${again}</div>`;
+    } else {
+      box.innerHTML = `<div class="sugg-head"><span class="small muted">Best matches</span>${again}</div>` + cands.map((c) => `
+        <div class="sugg-row ${c.conf >= 80 ? "hi" : c.conf >= SUGGEST_MIN ? "mid" : "lo"}">
+          <div class="sugg-main">
+            <a href="${esc(igUrl(c.h))}" target="_blank" rel="noopener"><b>@${esc(c.h)}</b></a>
+            <span class="conf">${c.conf >= 80 ? "Strong" : c.conf >= SUGGEST_MIN ? "Likely" : "Maybe"} · ${c.conf}%</span>
+            <div class="why">${esc(c.why.join(" · "))}</div>
+          </div>
+          <div class="sugg-act">
+            <button class="small" data-use="${esc(c.h)}">That's him</button>
+            <button class="ghost small" data-no="${esc(c.h)}">Not him</button>
+          </div>
+        </div>`).join("");
+    }
+    $("#d-ig-search").onclick = async () => {
+      renderSugg(true);
+      try {
+        const r = await fetch(`api/ig/find?id=${encodeURIComponent(id)}`, { method: "POST" });
+        if (!r.ok) throw new Error();
+        IG[id] = await r.json();
+      } catch { toast("Search didn't work just now. Try again in a bit"); }
+      renderSugg(); renderBoard();
+    };
+  };
+  $("#d-sugg").onclick = (e) => {
+    const use = e.target.closest("[data-use]"), no = e.target.closest("[data-no]");
+    if (use) {
+      $("#d-ig").value = use.dataset.use;
+      $("#d-ig").dispatchEvent(new Event("change"));
+    } else if (no) {
+      setTrack(id, { ig_no: [...(track(id).ig_no || []), no.dataset.no] });
+      renderSugg(); renderBoard();
+    }
+  };
+  renderSugg();
 
   $("#d-status").onclick = (e) => {
     const b = e.target.closest("button[data-s]"); if (!b) return;
@@ -699,6 +763,8 @@ async function init() {
   // pick up changes made on other devices, then share anything only this browser had
   if (await sync.pull()) {
     sync.push();
+    await loadIg(); renderBoard();
+    setInterval(() => loadIg().then(() => { if (!$("#detail").open) renderBoard(); }), 600_000);
     setInterval(() => sync.pull(), 60_000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync.pull(); });
   }

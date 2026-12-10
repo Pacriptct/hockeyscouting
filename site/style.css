@@ -170,6 +170,23 @@ th.sorted.asc::after { content: " ↑"; }
 .ig.have { background: var(--good-soft); color: var(--good); }
 .ig.find { background: var(--chip); color: var(--muted); border: 1px dashed var(--line); }
 .ig.find:hover { color: var(--text); border-color: var(--muted); }
+.ig.maybe { background: var(--warn-soft); color: var(--warn); border: 1px dashed var(--warn); cursor: pointer; }
+
+/* suggested Instagram matches in the player card */
+.sugg { margin-bottom: 10px; }
+.sugg-head, .sugg-empty { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.sugg-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; }
+.sugg-row.hi { border-left-color: var(--good); }
+.sugg-row.mid { border-left-color: var(--warn); }
+.sugg-main { flex: 1; min-width: 0; }
+.sugg-main a { text-decoration: none; }
+.sugg-row .conf { font-size: 12px; color: var(--muted); margin-left: 6px; }
+.sugg-row.hi .conf { color: var(--good); }
+.sugg-row.mid .conf { color: var(--warn); }
+.sugg-row .why { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.sugg-act { display: flex; gap: 6px; flex-shrink: 0; }
+@media (max-width: 560px) { .sugg-row { flex-wrap: wrap; } .sugg-act { width: 100%; } .sugg-act button { flex: 1; } }
 .status { display: inline-block; font-size: 12px; font-weight: 600; white-space: nowrap; padding: 3px 9px; border-radius: 999px; background: var(--chip); color: var(--muted); }
 .status[data-s="verified"] { background: var(--warn-soft); color: var(--warn); }
 .status[data-s="contacted"] { background: var(--accent-soft); color: var(--accent); }
